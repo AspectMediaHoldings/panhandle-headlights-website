@@ -29,8 +29,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <option>Not sure</option>
           </select>
         </label>
-        <label>Photos (optional)<input type="file" name="photos" accept="image/*" multiple></label>
+        <!-- Netlify Forms keeps one file per field, so each photo needs its own input. -->
+        <label>Photo 1 (optional)<input type="file" name="photo-1" accept="image/*"></label>
+        <label>Photo 2 (optional)<input type="file" name="photo-2" accept="image/*"></label>
+        <label>Photo 3 (optional)<input type="file" name="photo-3" accept="image/*"></label>
         <label>Anything else?<textarea name="message" rows="3"></textarea></label>
+        <p class="qform-error" role="alert" hidden style="color:#b42318;font-weight:600;"></p>
         <button class="btn btn-primary" type="submit">Request my free quote</button>
         <p class="ph-note" style="text-align:left;color:var(--muted);">We reply by text, usually same day. Prefer to text now? Tap the number at the bottom.</p>
       </form>
@@ -42,4 +46,72 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </aside>
     </div>
   </section>
+  <script is:inline>
+    // Netlify rejects form posts over 8 MB. Shrink phone photos before sending.
+    (function () {
+      var form = document.querySelector('form.qform');
+      if (!form || !window.DataTransfer || !window.createImageBitmap) return;
+      var MAX_SIDE = 1600;
+      var MAX_TOTAL = 7.5 * 1024 * 1024;
+      var button = form.querySelector('button[type="submit"]');
+      var error = form.querySelector('.qform-error');
+      var label = button.textContent;
+      var busy = false;
+
+      function reset() { busy = false; button.disabled = false; button.textContent = label; }
+
+      async function shrink(file) {
+        var bmp = await createImageBitmap(file);
+        var scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(bmp.width * scale);
+        canvas.height = Math.round(bmp.height * scale);
+        canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        bmp.close();
+        var blob = await new Promise(function (r) { canvas.toBlob(r, 'image/jpeg', 0.82); });
+        if (!blob || blob.size >= file.size) return file;
+        return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+      }
+
+      // If a photo can't be read or takes too long, keep the original.
+      function shrinkOrKeep(file) {
+        return Promise.race([
+          shrink(file).catch(function () { return file; }),
+          new Promise(function (r) { setTimeout(function () { r(file); }, 10000); }),
+        ]);
+      }
+
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (busy) return;
+        busy = true;
+        error.hidden = true;
+        button.disabled = true;
+        button.textContent = 'Sending...';
+        var total = 0;
+        try {
+          for (var input of form.querySelectorAll('input[type="file"]')) {
+            if (!input.files.length) continue;
+            var file = await shrinkOrKeep(input.files[0]);
+            if (file !== input.files[0]) {
+              var dt = new DataTransfer();
+              dt.items.add(file);
+              input.files = dt.files;
+            }
+            total += input.files[0].size;
+          }
+        } catch (err) { /* send the originals */ }
+        if (total > MAX_TOTAL) {
+          error.textContent = 'Those photos are too large to send here. Remove one, or text them to (850) 583-6322.';
+          error.hidden = false;
+          reset();
+          return;
+        }
+        form.submit();
+      });
+
+      // Restore the button when the customer taps Back.
+      window.addEventListener('pageshow', reset);
+    })();
+  </script>
 </BaseLayout>
